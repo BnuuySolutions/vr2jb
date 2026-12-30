@@ -55,7 +55,7 @@ constexpr uint64_t PATCH_TEXT = 0xFFFFFFC0000884F0;
 constexpr uint64_t MTU3_COMPLETE_RESUME = 0xFFFFFFC000304684;
 constexpr uint64_t MTU3_EP0_ISR_EPILOGUE = 0xFFFFFFC000303C64;
 
-constexpr uint64_t BSS_DATA = 0xFFFFFFC000670B00;
+constexpr uint64_t BSS_DATA = 0xFFFFFFC000668F80;
 
 const std::vector<uint8_t> STR_SHELLCODE = {
     0x93, 0x02, 0x00, 0xF9,  // STR X19, [X20]         ; our 8-byte write
