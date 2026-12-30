@@ -61,6 +61,8 @@ void PSVR2Shell::execute_command(const std::vector<std::string>& args) {
         do_attach(cmd_args);
     else if (cmd == "kill")
         do_kill(cmd_args);
+    else if (cmd == "mod")
+        do_mod(cmd_args);
     else
         LOG_ERROR << "[-] Unknown command: " << cmd << "\n";
 }
@@ -164,4 +166,35 @@ void PSVR2Shell::do_kill(const std::vector<std::string>& args) {
     }
     uint32_t session_id = std::stoul(args[0]);
     bridge->kill_session(session_id);
+}
+
+void PSVR2Shell::do_mod(const std::vector<std::string>& args) {
+    if (args.empty()) {
+        LOG_ERROR << "Usage:\n"
+                     "  mod load <remote_so_or_dir> [proc_or_pid]\n"
+                     "  mod unload <name|path|all> [proc_or_pid]\n"
+                     "  mod list [proc_or_pid]\n";
+        return;
+    }
+    const std::string& sub = args[0];
+    if (sub == "load") {
+        if (args.size() < 2) {
+            LOG_ERROR << "Usage: mod load <remote_so_or_dir> [proc_or_pid]\n";
+            return;
+        }
+        std::string target = (args.size() >= 3) ? args[2] : "VrhmdMain";
+        bridge->mod_load(args[1], target);
+    } else if (sub == "unload") {
+        if (args.size() < 2) {
+            LOG_ERROR << "Usage: mod unload <name|path|all> [proc_or_pid]\n";
+            return;
+        }
+        std::string target = (args.size() >= 3) ? args[2] : "VrhmdMain";
+        bridge->mod_unload(args[1], target);
+    } else if (sub == "list") {
+        std::string target = (args.size() >= 2) ? args[1] : "";
+        bridge->mod_list(target);
+    } else {
+        LOG_ERROR << "[-] Unknown mod subcommand: " << sub << "\n";
+    }
 }

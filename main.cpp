@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -105,8 +107,37 @@ int main(int argc, char* argv[]) {
             shell.execute_command(command_args);
         } else {
             LOG_ERROR << "[-] No command specified. Applying jailbreak patches.\n";
-            shell.execute_command({"upload", Utils::get_executable_relative_path("patcher"), "/tmp/patcher"});
-            shell.execute_command({"shell", "/tmp/patcher"});
+
+            shell.execute_command({"shell", "mkdir", "-p", "/tmp/mods"});
+
+            namespace fs = std::filesystem;
+            std::vector<fs::path> mod_files;
+
+            fs::path mods_dir = Utils::get_executable_relative_path("mods");
+            if (fs::exists(mods_dir) && fs::is_directory(mods_dir)) {
+                std::vector<fs::path> dir_mods;
+                for (const auto& entry : fs::directory_iterator(mods_dir)) {
+                    if (entry.is_regular_file() && entry.path().extension() == ".so") {
+                        dir_mods.push_back(entry.path());
+                    }
+                }
+                std::sort(dir_mods.begin(), dir_mods.end());
+                for (const auto& p : dir_mods) {
+                    mod_files.push_back(p);
+                }
+            }
+
+            for (const auto& mod : mod_files) {
+                std::string remote_path = "/tmp/mods/" + mod.filename().string();
+                shell.execute_command({"upload", mod.string(), remote_path});
+            }
+
+            if (!mod_files.empty()) {
+                bridge.mod_load("/tmp/mods", "VrhmdMain");
+            } else {
+                LOG_WARN << "[!] No .so patch modules found (expected mods/*.so).\n";
+            }
+
             shell.execute_command({"shell", "echo", "\"pwmLEDx 2 2 0 3 0 0 0 0 0 0 0 100 1800 0 200 0 0\"", ">", "/sys/devices/platform/soc/10010000.pwrap/10010000.pwrap:mt3615/mtk_pwm_intf/pwm_manus"});
 
             usb.disconnect();

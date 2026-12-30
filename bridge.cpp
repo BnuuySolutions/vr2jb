@@ -401,3 +401,79 @@ void PSVR2Bridge::kill_session(uint32_t session_id) {
     send_packet(PKT_TTY_STOP, session_id, nullptr, 0);
     LOG_INFO << "[*] Sent kill signal to session " << session_id << "\n";
 }
+
+bool PSVR2Bridge::recv_mod_response() {
+    uint8_t buf[0x4000];
+    int actual = 0;
+    int timeouts = 0;
+    while (timeouts < 10) {
+        int r = libusb_bulk_transfer(dev, 0x84, buf, sizeof(buf), &actual, 1000);
+        if (r == 0 && actual > 0) {
+            size_t offset = 0;
+            while (offset + sizeof(PacketHeader) <= static_cast<size_t>(actual)) {
+                auto* hdr = reinterpret_cast<PacketHeader*>(buf + offset);
+                if (hdr->magic != PKT_MAGIC) {
+                    offset++;
+                    continue;
+                }
+                if (offset + sizeof(PacketHeader) + hdr->length <= static_cast<size_t>(actual)) {
+                    if (hdr->type == PKT_MOD_RESP) {
+                        const char* payload = reinterpret_cast<const char*>(buf + offset + sizeof(PacketHeader));
+                        std::cout.write(payload, hdr->length);
+                        std::cout.flush();
+                        return hdr->session_id == 0;
+                    }
+                    offset += sizeof(PacketHeader) + hdr->length;
+                } else {
+                    break;
+                }
+            }
+        } else if (r == LIBUSB_ERROR_TIMEOUT) {
+            timeouts++;
+        } else {
+            LOG_ERROR << "[-] USB error waiting for mod response: " << r << "\n";
+            return false;
+        }
+    }
+    LOG_ERROR << "[-] Timed out waiting for mod response.\n";
+    return false;
+}
+
+static std::vector<uint8_t> build_mod_payload(const std::string& target, const std::string& arg) {
+    ModPacketHeader mhdr{static_cast<uint16_t>(target.size()), static_cast<uint16_t>(arg.size())};
+    std::vector<uint8_t> payload(sizeof(mhdr) + target.size() + arg.size());
+    std::memcpy(payload.data(), &mhdr, sizeof(mhdr));
+    if (!target.empty()) std::memcpy(payload.data() + sizeof(mhdr), target.data(), target.size());
+    if (!arg.empty()) std::memcpy(payload.data() + sizeof(mhdr) + target.size(), arg.data(), arg.size());
+    return payload;
+}
+
+bool PSVR2Bridge::mod_load(const std::string& remote_path, const std::string& target) {
+    if (!dev) return false;
+    auto payload = build_mod_payload(target, remote_path);
+    if (!send_packet(PKT_MOD_LOAD, 0, payload.data(), static_cast<uint16_t>(payload.size()))) {
+        LOG_ERROR << "[-] Failed to send PKT_MOD_LOAD.\n";
+        return false;
+    }
+    return recv_mod_response();
+}
+
+bool PSVR2Bridge::mod_unload(const std::string& mod_query, const std::string& target) {
+    if (!dev) return false;
+    auto payload = build_mod_payload(target, mod_query);
+    if (!send_packet(PKT_MOD_UNLOAD, 0, payload.data(), static_cast<uint16_t>(payload.size()))) {
+        LOG_ERROR << "[-] Failed to send PKT_MOD_UNLOAD.\n";
+        return false;
+    }
+    return recv_mod_response();
+}
+
+bool PSVR2Bridge::mod_list(const std::string& target) {
+    if (!dev) return false;
+    auto payload = build_mod_payload(target, "");
+    if (!send_packet(PKT_MOD_LIST, 0, payload.data(), static_cast<uint16_t>(payload.size()))) {
+        LOG_ERROR << "[-] Failed to send PKT_MOD_LIST.\n";
+        return false;
+    }
+    return recv_mod_response();
+}

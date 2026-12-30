@@ -34,4 +34,5 @@ class PSVR2Shell {
     void do_download(const std::vector<std::string>& args);
     void do_attach(const std::vector<std::string>& args);
     void do_kill(const std::vector<std::string>& args);
+    void do_mod(const std::vector<std::string>& args);
 };
