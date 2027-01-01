@@ -108,6 +108,23 @@ int main(int argc, char* argv[]) {
         } else {
             LOG_ERROR << "[-] No command specified. Applying jailbreak patches.\n";
 
+            // Patch dprx_get_video_frame_rate_msa() to accept any refresh rate in 24..240 Hz
+            // instead of the hardcoded allowlist.
+            //   0xffffffc000250110: udiv x0, x0, x22 ; add x0, x0, #50
+            //   0xffffffc000250118: mov x1, #100     ; udiv x1, x0, x1
+            //   0xffffffc000250120: sub x0, x1, #24  ; cmp x0, #216
+            //   0xffffffc000250128: csel w1, w1, w30, ls ; b 0xffffffc0002501dc
+            bool dprx_ok =
+                krw.write_u64_slow(0xffffffc000250110ULL, 0x9100c8009ad60800ULL) &&
+                krw.write_u64_slow(0xffffffc000250118ULL, 0x9ac10801d2800c81ULL) &&
+                krw.write_u64_slow(0xffffffc000250120ULL, 0xf103601fd1006020ULL) &&
+                krw.write_u64_slow(0xffffffc000250128ULL, 0x1400002c1a9e9021ULL);
+            if (dprx_ok) {
+                LOG_INFO << "[+] Patched kernel DPRX frame rate detection (24..240 Hz).\n";
+            } else {
+                LOG_WARN << "[!] Failed to patch kernel DPRX frame rate detection.\n";
+            }
+
             shell.execute_command({"shell", "mkdir", "-p", "/tmp/mods"});
 
             namespace fs = std::filesystem;
