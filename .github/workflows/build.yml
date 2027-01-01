@@ -142,13 +142,13 @@ jobs:
     needs: [get-info, windows, linux]
     steps:
     - name: Download Windows artifact
-      uses: actions/download-artifact@v6
+      uses: actions/download-artifact@v8
       with:
         name: win64-staging
         path: staging/
 
     - name: Download Linux artifact
-      uses: actions/download-artifact@v6
+      uses: actions/download-artifact@v8
       with:
         name: linux-staging
         path: staging/
