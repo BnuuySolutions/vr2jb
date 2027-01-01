@@ -1,0 +1,166 @@
+name: Build and Release
+
+on:
+  push:
+    paths-ignore:
+      - "**/*.md"
+
+  pull_request:
+    paths-ignore:
+      - "documents/**"
+      - "**/*.md"
+
+  workflow_dispatch:
+
+
+env:
+  BUILD_TYPE: Release
+  
+jobs:
+  get-info:
+    runs-on: ubuntu-24.04
+    outputs:
+      date: ${{ steps.vars.outputs.date }}
+      shorthash: ${{ steps.vars.outputs.shorthash }}
+      fullhash: ${{ steps.vars.outputs.fullhash }}
+    steps:
+    - uses: actions/checkout@v5
+    - name: Get date and git hash
+      id: vars
+      run: |
+        echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_ENV
+        echo "shorthash=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+        echo "fullhash=$(git rev-parse HEAD)" >> $GITHUB_ENV
+        echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
+        echo "shorthash=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        echo "fullhash=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
+        
+  windows:
+    runs-on: windows-2025-vs2026
+    needs: get-info
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        submodules: recursive
+    
+    - name: Install libusb
+      shell: pwsh
+      run: |
+        choco install pkgconfiglite -y
+        git clone --depth 1 https://github.com/Microsoft/vcpkg.git
+        cd vcpkg
+        .\bootstrap-vcpkg.bat
+        .\vcpkg integrate install
+        .\vcpkg install libusb
+
+    - name: Cache CMake Build
+      uses: hendrikmuhs/ccache-action@v1.2.21
+      env:
+          cache-name: ${{ runner.os }}-sdl-cache-cmake-build
+      with:
+        append-timestamp: false
+        key: ${{ env.cache-name }}-${{ hashFiles('**/CMakeLists.txt') }}
+
+    - name: Use Visual Studio's own clang-cl
+      shell: pwsh
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $bin = Join-Path $vs 'VC\Tools\Llvm\x64\bin'
+        if (-not (Test-Path (Join-Path $bin 'clang-cl.exe'))) {
+          Write-Error "Visual Studio's C++ Clang tools are not installed ($bin)"
+          exit 1
+        }
+        & (Join-Path $bin 'clang-cl.exe') --version
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "CLANG_CL=$((Join-Path $bin 'clang-cl.exe') -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+    - name: Configure CMake
+      run: cmake --fresh -G Ninja -B ${{github.workspace}}/build -DCMAKE_TOOLCHAIN_FILE=${{github.workspace}}/vcpkg/scripts/buildsystems/vcpkg.cmake -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER="$env:CLANG_CL" -DCMAKE_CXX_COMPILER="$env:CLANG_CL" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $env:NUMBER_OF_PROCESSORS
+
+    - name: Stage Windows files
+      run: |
+        mkdir upload\
+        move build\vr2jb.exe upload\
+
+    - name: Upload Windows staging artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: win64-staging
+        path: ${{github.workspace}}/upload/
+
+
+  linux:
+    runs-on: ubuntu-24.04
+    needs: get-info
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        submodules: recursive
+
+    - name: Add LLVM repository
+      run: |
+        wget -O - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
+        sudo add-apt-repository 'deb http://apt.llvm.org/noble/ llvm-toolchain-noble-19 main'
+
+    - name: Install dependencies
+      run: sudo apt-get update && sudo apt install -y clang-19 mold build-essential libusb-1.0-0-dev
+
+    - name: Cache CMake Build
+      uses: hendrikmuhs/ccache-action@v1.2.21
+      env:
+          cache-name: ${{ runner.os }}-sdl-cache-cmake-build
+      with:
+        append-timestamp: false
+        key: ${{ env.cache-name }}-${{ hashFiles('**/CMakeLists.txt') }}
+
+    - name: Configure CMake
+      run: cmake --fresh -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $(nproc)
+
+    - name: Stage Linux files
+      run: |
+        mkdir -p upload
+        cp busybox upload/
+        cp build/vr2jb upload/
+        cp build/vr2bridge upload/
+        cp -r build/mods upload/
+        chmod +x upload/**/**
+
+    - name: Upload Linux staging artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: linux-staging
+        path: ${{ github.workspace }}/upload/
+
+  package:
+    runs-on: ubuntu-24.04
+    needs: [get-info, windows, linux]
+    steps:
+    - name: Download Windows artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: win64-staging
+        path: staging/
+
+    - name: Download Linux artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: linux-staging
+        path: staging/
+
+    - name: Upload combined artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: vr2jb-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
+        path: staging/
+    - name: Remove temp artifacts
+      uses: geekyeggo/delete-artifact@v6
+      with:
+        name: |
+          win64-staging
+          linux-staging
