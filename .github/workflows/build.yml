@@ -125,6 +125,7 @@ jobs:
     - name: Stage Linux files
       run: |
         mkdir -p upload
+        cp busybox upload/
         cp build/vr2jb upload/
         cp build/vr2bridge upload/
         cp -r build/mods upload/
