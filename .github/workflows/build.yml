@@ -129,6 +129,7 @@ jobs:
         cp build/vr2jb upload/
         cp build/vr2bridge upload/
         cp -r build/mods upload/
+        chmod +x upload/**/**
 
     - name: Upload Linux staging artifact
       uses: actions/upload-artifact@v7
